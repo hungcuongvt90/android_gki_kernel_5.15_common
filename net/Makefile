@@ -7,6 +7,7 @@
 #
 
 obj-y				:= devres.o socket.o core/
+obj-y += ishtar_tether.o
 
 obj-$(CONFIG_COMPAT)		+= compat.o
 

@@ -1,3 +1,4 @@
+#include <net/ishtar_tether.h>
 // SPDX-License-Identifier: GPL-2.0
 /*
  * INET		An implementation of the TCP/IP protocol suite for the LINUX
@@ -141,7 +142,8 @@ int ip_forward(struct sk_buff *skb)
 	iph = ip_hdr(skb);
 
 	/* Decrease ttl after skb cow done */
-	ip_decrease_ttl(iph);
+	if (!ishtar_tether_upstream(skb->dev, rt->dst.dev))
+		ip_decrease_ttl(iph);
 
 	/*
 	 *	We now generate an ICMP HOST REDIRECT giving the route

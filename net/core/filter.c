@@ -1,3 +1,4 @@
+#include <net/ishtar_tether.h>
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Linux Socket Filter - Kernel level socket filtering
@@ -2113,6 +2114,12 @@ static inline int __bpf_rx_skb_no_mac(struct net_device *dev,
 static inline int __bpf_tx_skb(struct net_device *dev, struct sk_buff *skb)
 {
 	int ret;
+
+	ret = ishtar_tether_bpf_compensate(skb, dev);
+	if (ret) {
+		kfree_skb(skb);
+		return ret;
+	}
 
 	if (dev_xmit_recursion()) {
 		net_crit_ratelimited("bpf: recursion limit reached on datapath, buggy bpf program?\n");

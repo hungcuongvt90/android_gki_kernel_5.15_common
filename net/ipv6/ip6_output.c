@@ -1,3 +1,4 @@
+#include <net/ishtar_tether.h>
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	IPv6 output functions
@@ -637,7 +638,8 @@ int ip6_forward(struct sk_buff *skb)
 
 	/* Mangling hops number delayed to point after skb COW */
 
-	hdr->hop_limit--;
+	if (!ishtar_tether_upstream(skb->dev, dst->dev))
+		hdr->hop_limit--;
 
 	return NF_HOOK(NFPROTO_IPV6, NF_INET_FORWARD,
 		       net, NULL, skb, skb->dev, dst->dev,
