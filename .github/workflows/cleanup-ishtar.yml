@@ -1,0 +1,90 @@
+name: Clean up old Ishtar kernel builds
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List what would be deleted without making changes
+        type: boolean
+        default: true
+  push:
+    branches: [android13-5.15-8gen2]
+    paths: [.github/workflows/cleanup-ishtar.yml]
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: cleanup-ishtar
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.repository == 'hungcuongvt90/android_gki_kernel_5.15_common' && github.ref == 'refs/heads/android13-5.15-8gen2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Keep the newest successful build and remove completed outputs older than one hour
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const repo = context.repo;
+            const {actions, repos, git} = github.rest;
+            const preview = context.eventName === 'push' || context.payload.inputs?.dry_run === 'true';
+            const cutoff = Date.now() - 3600000;
+            const old = value => Number.isFinite(Date.parse(value)) && Date.parse(value) < cutoff;
+            const branch = 'ishtar-5.15.194';
+            const isBuild = r => r.path === '.github/workflows/build-ishtar.yml' &&
+              r.head_branch === branch && r.head_repository?.full_name === repo.owner + '/' + repo.repo &&
+              r.actor?.login === repo.owner && ['push', 'workflow_dispatch'].includes(r.event);
+            const all = (endpoint, opts = {}) => github.paginate(endpoint, {...repo, per_page: 100, ...opts});
+            const runs = (await all(actions.listWorkflowRunsForRepo, {branch})).filter(isBuild);
+            const keep = runs.filter(r => r.conclusion === 'success').sort((a, b) => b.run_number - a.run_number)[0];
+            core.info('Protected build: ' + (keep?.id ?? 'no successful build yet'));
+            const artifacts = await all(actions.listArtifactsForRepo);
+            const releases = await all(repos.listReleases);
+            const eligible = run => run.id !== keep?.id && run.status === 'completed' && old(run.updated_at);
+            async function remove(label, endpoint, args) {
+              core.info((preview ? 'Would delete ' : 'Deleting ') + label);
+              if (preview) return;
+              try {
+                await endpoint({...repo, ...args});
+              } catch (error) {
+                if (![404, 410].includes(error.status)) throw error;
+                core.info('Already unavailable: ' + label);
+              }
+            }
+            for (const run of runs.filter(eligible)) {
+              // Recheck after pagination so a rerun cannot be mistaken for stale output.
+              const run_id = run.id;
+              const {data: current} = await actions.getWorkflowRun({...repo, run_id});
+              if (!isBuild(current) || !eligible(current) || current.run_attempt !== run.run_attempt ||
+                  current.head_sha !== run.head_sha || current.updated_at !== run.updated_at) continue;
+              for (const artifact of artifacts) {
+                const match = /^ishtar-kernel-([0-9]+)-([1-9][0-9]*)$/.exec(artifact.name);
+                if (!match || Number(match[1]) !== run_id || Number(match[2]) > run.run_attempt ||
+                    artifact.workflow_run?.id !== run_id || artifact.expired || !old(artifact.created_at)) continue;
+                await remove(artifact.name, actions.deleteArtifact, {artifact_id: artifact.id});
+              }
+              for (const release of releases) {
+                const match = /^ishtar-ci-([0-9]+)-([1-9][0-9]*)$/.exec(release.tag_name);
+                if (!match || Number(match[1]) !== run_id || Number(match[2]) > run.run_attempt ||
+                    !release.prerelease || release.draft || release.author?.login !== 'github-actions[bot]' ||
+                    release.target_commitish !== run.head_sha || !old(release.published_at) ||
+                    !release.assets.every(a => ['ishtar-kernel.tar.gz', 'ishtar-kernel.tar.gz.sha256'].includes(a.name) &&
+                      a.uploader?.login === 'github-actions[bot]' && old(a.created_at))) continue;
+                const ref = 'tags/' + release.tag_name;
+                const tag = await git.getRef({...repo, ref}).catch(error => {
+                  if (error.status !== 404) throw error;
+                  return null;
+                });
+                if (tag && (tag.data.object.type !== 'commit' || tag.data.object.sha !== run.head_sha)) continue;
+                await remove('prerelease ' + release.tag_name, repos.deleteRelease, {release_id: release.id});
+                if (tag) await remove(ref, git.deleteRef, {ref});
+              }
+              // Keep run metadata for provenance; remove only the stored log archive.
+              await remove('logs for run ' + run_id, actions.deleteWorkflowRunLogs, {run_id});
+            }
