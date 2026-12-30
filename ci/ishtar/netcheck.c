@@ -142,8 +142,14 @@ static void netlink(struct netlink_request *request) {
 }
 static void attach_bpf(void) {
     FILE *stream = fopen("/forward.bpf.o", "rb"); check(stream != NULL, "BPF object");
-    fseek(stream, 0, SEEK_END); long length = ftell(stream); rewind(stream);
-    char *elf = malloc(length); check(elf && fread(elf, 1, length, stream) == length, "BPF object read"); fclose(stream);
+    check(fseek(stream, 0, SEEK_END) == 0, "BPF object seek");
+    long end = ftell(stream);
+    check(end >= (long)sizeof(Elf64_Ehdr), "BPF object size");
+    check(fseek(stream, 0, SEEK_SET) == 0, "BPF object rewind");
+    size_t length = (size_t)end;
+    char *elf = malloc(length);
+    check(elf && fread(elf, 1, length, stream) == length, "BPF object read");
+    fclose(stream);
     Elf64_Ehdr *header = (void *)elf; Elf64_Shdr *sections = (void *)(elf + header->e_shoff);
     char *strings = elf + sections[header->e_shstrndx].sh_offset; struct bpf_insn *instructions = NULL; int count = 0, patched = 0;
     for (int i = 0; i < header->e_shnum; ++i) if (!strcmp(strings + sections[i].sh_name, "classifier")) {

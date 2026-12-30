@@ -57,6 +57,10 @@ jobs:
           nproc
           printf 'Kernel make jobs=4, linker threads=4, ThinLTO jobs=4\n'
 
+      - name: Check ARM64 CPU support on the runner before compiling
+        shell: bash
+        run: bash ci/ishtar/emulate.sh --preflight 2>&1 | tee "$ISHTAR_ARTIFACTS/qemu-preflight.log"
+
       - name: Restore pinned compiler
         id: compiler-cache
         uses: actions/cache/restore@v4
