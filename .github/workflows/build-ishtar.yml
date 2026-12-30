@@ -21,12 +21,17 @@ jobs:
     permissions:
       contents: write
     env:
-      ISHTAR_CLANG: ${{ runner.temp }}/ishtar-clang
-      ISHTAR_OUT: ${{ runner.temp }}/ishtar-out
-      ISHTAR_ARTIFACTS: ${{ runner.temp }}/ishtar-artifacts
       ISHTAR_THIN_CACHE: ${{ github.workspace }}/.thinlto-ishtar
       CCACHE_DIR: ${{ github.workspace }}/.ccache-ishtar
     steps:
+      - name: Set build paths on this runner
+        shell: bash
+        run: |
+          echo "ISHTAR_CLANG=$RUNNER_TEMP/ishtar-clang" >> "$GITHUB_ENV"
+          echo "ISHTAR_OUT=$RUNNER_TEMP/ishtar-out" >> "$GITHUB_ENV"
+          echo "ISHTAR_ARTIFACTS=$RUNNER_TEMP/ishtar-artifacts" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/ishtar-artifacts"
+
       - name: Check out this exact kernel commit
         uses: actions/checkout@v4
         with:
@@ -39,7 +44,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bc bison build-essential ca-certificates \
-            ccache cpio curl dwarves flex gcc-aarch64-linux-gnu git kmod libelf-dev \
+            ccache cpio curl dwarves flex gcc-aarch64-linux-gnu git kmod libc6-dev-arm64-cross libelf-dev \
             libssl-dev libzstd-dev python3 qemu-system-arm xz-utils zlib1g-dev
           mkdir -p "$ISHTAR_ARTIFACTS" "$ISHTAR_THIN_CACHE"
           # Only unused SDKs on this disposable hosted runner are removed.
@@ -62,9 +67,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 ci/ishtar/toolchain.py "$ISHTAR_CLANG"
+          python3 ci/ishtar/toolchain.py "$ISHTAR_CLANG" 2>&1 | tee "$ISHTAR_ARTIFACTS/compiler.log"
           python3 -m unittest discover -s ci/ishtar/tests -p 'test_*.py' -v
-          bash -n ci/ishtar/build.sh ci/ishtar/emulate.sh
+          bash -n ci/ishtar/build.sh
+          bash -n ci/ishtar/emulate.sh
 
       - name: Restore compilation and ThinLTO caches
         uses: actions/cache@v4

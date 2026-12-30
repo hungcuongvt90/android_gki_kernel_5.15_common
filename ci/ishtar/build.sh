@@ -46,6 +46,6 @@ python3 ci/ishtar/verify.py verify "$ISHTAR_OUT" "$ISHTAR_ARTIFACTS"
 
 # This module exercises the actual in-kernel LZ4 implementation under QEMU.
 make "${build_args[@]}" -j4 M="$root/ci/ishtar/tests" modules
-scripts/sign-file sha1 "$ISHTAR_OUT/certs/signing_key.pem" \
+"$ISHTAR_OUT/scripts/sign-file" sha1 "$ISHTAR_OUT/certs/signing_key.pem" \
     "$ISHTAR_OUT/certs/signing_key.x509" ci/ishtar/tests/lz4check.ko
 cp ci/ishtar/tests/lz4check.ko "$ISHTAR_ARTIFACTS/lz4check.ko"
