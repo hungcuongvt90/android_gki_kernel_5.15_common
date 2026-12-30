@@ -38,6 +38,10 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <asm/unaligned.h>
+#ifdef CONFIG_ARM64
+#include <asm/alternative.h>
+#include <asm/cpucaps.h>
+#endif
 
 static const int LZ4_minLength = (MFLIMIT + 1);
 static const int LZ4_64Klimit = ((64 * KB) + (MFLIMIT - 1));
@@ -49,12 +53,29 @@ static FORCE_INLINE U32 LZ4_hash4(
 	U32 sequence,
 	tableType_t const tableType)
 {
+#ifdef CONFIG_ARM64
+	U32 hash;
+	const U32 prime = 2654435761U;
+
+	/* Use CRC32 as a hash mixer only when every CPU supports it. The
+	 * alternative retains multiplication on other ARM64 systems. Keep
+	 * the shift derived from this kernel's existing workspace layout.
+	 */
+	asm volatile(ALTERNATIVE(
+		"mul %w0, %w1, %w2",
+		".arch_extension crc\n\tcrc32w %w0, wzr, %w1",
+		ARM64_HAS_CRC32)
+		: "=&r" (hash) : "r" (sequence), "r" (prime));
+	return hash >> ((MINMATCH * 8) -
+		(LZ4_HASHLOG + (tableType == byU16)));
+#else
 	if (tableType == byU16)
 		return ((sequence * 2654435761U)
 			>> ((MINMATCH * 8) - (LZ4_HASHLOG + 1)));
 	else
 		return ((sequence * 2654435761U)
 			>> ((MINMATCH * 8) - LZ4_HASHLOG));
+#endif
 }
 
 static FORCE_INLINE U32 LZ4_hash5(
