@@ -40,6 +40,10 @@ class EvidenceChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             emulate.verify_text(self.transcript().replace('LZ4_STATUS=0', 'LZ4_STATUS=1'))
 
+    def test_packet_failure_is_reported_before_missing_success_marker(self):
+        with self.assertRaisesRegex(ValueError, 'BPF selected IPv4.*observed=63'):
+            emulate.verify_text('FAIL BPF selected IPv4 input=64 expected=64 observed=63\r\nNETCHECK_STATUS=1\r\n')
+
     def test_kernel_exceptions_are_rejected(self):
         for failure in ('Oops:', 'BUG:', 'CFI failure', 'Kernel panic', 'FAIL ISHTAR LZ4'):
             with self.subTest(failure=failure), self.assertRaises(ValueError):

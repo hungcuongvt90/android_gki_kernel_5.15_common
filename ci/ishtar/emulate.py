@@ -23,6 +23,9 @@ def expected_results():
 
 def verify_text(text):
     text = text.replace('\r\n', '\n')
+    for line in text.splitlines():
+        if any(marker in line for marker in ('FAIL ', 'Kernel panic', 'Oops:', 'BUG:', 'CFI failure')):
+            raise ValueError('Guest reported: ' + line)
     required = ['ISHTAR EMULATED BOOT\nY\n', 'LZ4_STATUS=0', 'NETCHECK_STATUS=0',
                 'PASS ISHTAR LZ4 24 kernel round trips', 'PASS COMPLETE EMULATED KERNEL BOOT AND FORWARDING']
     for marker in required:
@@ -31,8 +34,6 @@ def verify_text(text):
     for line in expected_results():
         if line not in text.splitlines():
             raise ValueError('Missing packet result: ' + line)
-    if any(marker in text for marker in ('FAIL ', 'Kernel panic', 'Oops:', 'BUG:', 'CFI failure')):
-        raise ValueError('Guest reported a test failure or kernel exception')
 
 
 if __name__ == '__main__':

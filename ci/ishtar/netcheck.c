@@ -24,7 +24,7 @@
 #include <unistd.h>
 
 static const char *parameter = "/proc/sys/net/ipv4/conf/all/ishtar_tether_ttl";
-static int native_kernel, serial;
+static int native_kernel, serial, tc_active;
 static void check(int value, const char *text) { if (!value) { fprintf(stderr, "FAIL %s: %s\n", text, strerror(errno)); exit(1); } }
 static void command(const char *text) { check(system(text) == 0, text); }
 static void write_file(const char *name, const char *value) {
@@ -117,7 +117,12 @@ static void packet_test(const char *label, int ipv6, int reverse, int local, int
         int size = recv(fd, bytes, sizeof(bytes), 0), offset = 14 + (ipv6 ? 40 : 20) + 8;
         if (size < offset + 16 || memcmp(bytes + offset, "ISHTAR-NET-CHECK", 15) || bytes[offset + 15] != serial) continue;
         got = 1; int actual = bytes[ipv6 ? 21 : 22];
-        check(expected >= 0 && actual == expected, label);
+        if (actual != expected) {
+            fprintf(stderr, "FAIL %s IPv%d input=%d expected=%d observed=%d\n",
+                    label, ipv6 ? 6 : 4, input, expected, actual);
+            exit(1);
+        }
+        if (tc_active) check(!memcmp(bytes + 6, "\x02ISH", 4), "TC redirect marker missing");
         if (!ipv6) check(checksum(bytes + 14, 20) == 0, "forwarded IPv4 checksum");
         break;
     }
@@ -140,7 +145,9 @@ static void netlink(struct netlink_request *request) {
     struct nlmsghdr *header = (void *)reply; check(header->nlmsg_type == NLMSG_ERROR, "route ACK type");
     struct nlmsgerr *error = NLMSG_DATA(header); errno = -error->error; check(!error->error, "route netlink ACK"); close(fd);
 }
-static void attach_bpf(void) {
+static void attach_bpf(const char *section, const char *device, int direction, const char *target) {
+    unsigned int source_index = if_nametoindex(device), target_index = if_nametoindex(target);
+    check(source_index && target_index, "BPF interface indices");
     FILE *stream = fopen("/forward.bpf.o", "rb"); check(stream != NULL, "BPF object");
     check(fseek(stream, 0, SEEK_END) == 0, "BPF object seek");
     long end = ftell(stream);
@@ -152,26 +159,26 @@ static void attach_bpf(void) {
     fclose(stream);
     Elf64_Ehdr *header = (void *)elf; Elf64_Shdr *sections = (void *)(elf + header->e_shoff);
     char *strings = elf + sections[header->e_shstrndx].sh_offset; struct bpf_insn *instructions = NULL; int count = 0, patched = 0;
-    for (int i = 0; i < header->e_shnum; ++i) if (!strcmp(strings + sections[i].sh_name, "classifier")) {
+    for (int i = 0; i < header->e_shnum; ++i) if (!strcmp(strings + sections[i].sh_name, section)) {
         instructions = (void *)(elf + sections[i].sh_offset); count = sections[i].sh_size / sizeof(*instructions);
     }
     check(instructions && count, "BPF classifier section");
-    for (int i = 0; i < count; ++i) if (instructions[i].imm == 0x7abc0001) { instructions[i].imm = if_nametoindex("t_up"); ++patched; }
-    check(patched == 1, "BPF actual upstream ifindex"); char log[65536] = {0};
+    for (int i = 0; i < count; ++i) if (instructions[i].imm == 0x7abc0001) { instructions[i].imm = target_index; ++patched; }
+    check(patched == 1, "BPF redirect ifindex"); char log[65536] = {0};
     union bpf_attr load = {.prog_type = BPF_PROG_TYPE_SCHED_CLS, .insn_cnt = count,
                           .insns = (uintptr_t)instructions, .license = (uintptr_t)"GPL",
                           .log_buf = (uintptr_t)log, .log_size = sizeof(log), .log_level = 1};
     int fd = syscall(__NR_bpf, BPF_PROG_LOAD, &load, sizeof(load));
     if (fd < 0) fprintf(stderr, "%s\n", log);
-    check(fd >= 0, "load ingress BPF");
+    check(fd >= 0, section);
     struct netlink_request q = {.header = {.nlmsg_len = NLMSG_LENGTH(sizeof(struct tcmsg)), .nlmsg_type = RTM_NEWQDISC,
         .nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL},
-        .tc = {.tcm_family = AF_UNSPEC, .tcm_ifindex = if_nametoindex("t_down"), .tcm_handle = 0xffff0000, .tcm_parent = TC_H_CLSACT}};
+        .tc = {.tcm_family = AF_UNSPEC, .tcm_ifindex = source_index, .tcm_handle = 0xffff0000, .tcm_parent = TC_H_CLSACT}};
     attr(&q, TCA_KIND, "clsact", 7); netlink(&q);
     struct netlink_request f = {.header = {.nlmsg_len = NLMSG_LENGTH(sizeof(struct tcmsg)), .nlmsg_type = RTM_NEWTFILTER,
         .nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL},
-        .tc = {.tcm_family = AF_UNSPEC, .tcm_ifindex = if_nametoindex("t_down"),
-               .tcm_parent = TC_H_MAKE(TC_H_CLSACT, TC_H_MIN_INGRESS), .tcm_info = (1 << 16) | htons(ETH_P_ALL)}};
+        .tc = {.tcm_family = AF_UNSPEC, .tcm_ifindex = source_index,
+               .tcm_parent = TC_H_MAKE(TC_H_CLSACT, direction), .tcm_info = (1 << 16) | htons(ETH_P_ALL)}};
     attr(&f, TCA_KIND, "bpf", 4); struct rtattr *options = attr(&f, TCA_OPTIONS, NULL, 0);
     unsigned flags = TCA_BPF_FLAG_ACT_DIRECT; attr(&f, TCA_BPF_FD, &fd, sizeof(fd));
     attr(&f, TCA_BPF_NAME, "ishtar_test", 12); attr(&f, TCA_BPF_FLAGS, &flags, sizeof(flags));
@@ -198,7 +205,9 @@ int main(void) {
         packet_test("expired packet", ipv6, 0, 0, 1, -1);
         packet_test("maximum hop", ipv6, 0, 0, 255, native_kernel ? 254 : 255);
     }
-    attach_bpf();
+    attach_bpf("inject_rx", "veth0", TC_H_MIN_EGRESS, "t_down");
+    attach_bpf("classifier", "t_down", TC_H_MIN_INGRESS, "t_up");
+    tc_active = 1;
     for (int ipv6 = 0; ipv6 < 2; ++ipv6) {
         policy(";"); packet_test("BPF inactive", ipv6, 0, 0, 64, 63);
         char selection[80]; snprintf(selection, sizeof(selection), "%u;%u", if_nametoindex("t_down"), if_nametoindex("t_up")); policy(selection);
