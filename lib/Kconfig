@@ -337,16 +337,12 @@ config LZ4HC_COMPRESS
 config LZ4_DECOMPRESS
 	tristate
 
-config ZSTD_COMMON
+config ZSTD_COMPRESS
 	select XXHASH
 	tristate
 
-config ZSTD_COMPRESS
-	select ZSTD_COMMON
-	tristate
-
 config ZSTD_DECOMPRESS
-	select ZSTD_COMMON
+	select XXHASH
 	tristate
 
 source "lib/xz/Kconfig"
@@ -732,6 +728,7 @@ config GENERIC_LIB_DEVMEM_IS_ALLOWED
 
 config PLDMFW
 	bool
+	select CRC32
 	default n
 
 config ASN1_ENCODER
