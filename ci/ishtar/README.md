@@ -37,7 +37,8 @@ older BTF tooling; a small BTF generation probe runs before compilation.
 Compiler output and failure reports are visible directly in Actions.
 
 The kernel keeps its real version and identifies itself as
-`5.15.194-android13-8-ishtar`. The ABI input contains 8,585 entries: 8,575
+`5.15.194-android13-8-ishtar-g<12-digit Git revision>`. Automatic SCM versioning
+stays enabled for the kernel and its modules. The ABI input contains 8,585 entries: 8,575
 kernel exports plus ten supplied by the unchanged external zsmalloc module.
 The build checks kernel symbol versions and retains the original module
 trust certificate. QEMU then boots

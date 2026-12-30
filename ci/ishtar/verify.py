@@ -63,7 +63,7 @@ def prepare(out, artifacts):
                     '--set-str', 'SYSTEM_TRUSTED_KEYS', HERE / 'original-signing.pem',
                     '--set-str', 'UNUSED_KSYMS_WHITELIST', HERE / 'abi_symbollist.raw',
                     '--set-str', 'LOCALVERSION', '-android13-8-ishtar',
-                    '--disable', 'LOCALVERSION_AUTO', '--disable', 'LTO_CLANG_FULL',
+                    '--disable', 'LTO_CLANG_FULL',
                     '--enable', 'LTO_CLANG_THIN', '--enable', 'WQ_POWER_EFFICIENT_DEFAULT'], check=True)
     source = {'revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
               'tree': subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=ROOT, text=True).strip(),
@@ -82,14 +82,14 @@ def inspect_config(out, artifacts):
     allowed = {'CONFIG_CC_CAN_LINK', 'CONFIG_CC_CAN_LINK_STATIC', 'CONFIG_UAPI_HEADER_TEST',
                'CONFIG_PAHOLE_VERSION', 'CONFIG_SYSTEM_TRUSTED_KEYS', 'CONFIG_UNUSED_KSYMS_WHITELIST',
                'CONFIG_WQ_POWER_EFFICIENT_DEFAULT', 'CONFIG_LTO_CLANG_FULL', 'CONFIG_LTO_CLANG_THIN',
-               'CONFIG_LOCALVERSION', 'CONFIG_LOCALVERSION_AUTO'}
+               'CONFIG_LOCALVERSION'}
     (artifacts / 'config-changes.json').write_text(json.dumps(changes, sort_keys=True, indent=2) + '\n')
     require(set(changes) <= allowed, 'Unreviewed config changes: ' + str(sorted(set(changes) - allowed)))
     required = {'CONFIG_WQ_POWER_EFFICIENT_DEFAULT': 'y', 'CONFIG_LTO_CLANG_THIN': 'y',
                 'CONFIG_LTO_CLANG_FULL': 'n', 'CONFIG_CFI_CLANG': 'y', 'CONFIG_CFI_PERMISSIVE': 'n',
                 'CONFIG_MODVERSIONS': 'y', 'CONFIG_MODULE_SIG': 'y', 'CONFIG_MODULE_SIG_PROTECT': 'y',
                 'CONFIG_DEBUG_INFO_BTF': 'y', 'CONFIG_LOCALVERSION': '"-android13-8-ishtar"',
-                'CONFIG_LOCALVERSION_AUTO': 'n',
+                'CONFIG_LOCALVERSION_AUTO': 'y', 'CONFIG_MODULE_SCMVERSION': 'y',
                 'CONFIG_SYSTEM_TRUSTED_KEYS': json.dumps(str(HERE / 'original-signing.pem')),
                 'CONFIG_UNUSED_KSYMS_WHITELIST': json.dumps(str(HERE / 'abi_symbollist.raw'))}
     for name, value in required.items():
@@ -119,7 +119,10 @@ def verify(out, artifacts):
     require(not missing and not changed, 'Original ROM ABI differs; inspect abi-report.json')
     image = (out / 'arch/arm64/boot/Image').read_bytes()
     require(image[56:60] == b'ARM\x64', 'ARM64 Image format')
-    require(b'Linux version ' + PINS['adapted_release'].encode() + b' ' in image, 'Honest 5.15.194 release')
+    revision = json.loads((artifacts / 'source.json').read_text())['revision']
+    release = PINS['adapted_release'] + '-g' + revision[:12]
+    require((out / 'include/config/kernel.release').read_text().strip() == release and
+            b'Linux version ' + release.encode() + b' ' in image, 'Exact 5.15.194 source revision')
     require((HERE / 'original-signing.der').read_bytes() in image, 'Original module trust certificate missing')
     require(b'ishtar_tether_ttl\0' in image, 'Tethering endpoint not linked')
     for name in ('kernel/module.c', 'security/selinux/ss/services.c'):
@@ -130,7 +133,7 @@ def verify(out, artifacts):
                     out / 'vmlinux'], check=True)
     btf = (artifacts / 'kernel.btf').read_bytes()
     require(btf[:4] == b'\x9f\xeb\x01\x00' and len(btf) > 24, 'Valid kernel BTF header')
-    report.update({'configuration_changes': changes, 'gki_release': PINS['adapted_release'],
+    report.update({'configuration_changes': changes, 'gki_release': release,
                    'original_module_certificate_retained': True, 'module_crc_checks_retained': True,
                    'selinux_implementation_preserved': True, 'thin_lto': True,
                    'kernel_built_on_github': True, 'cpu_limit': 4,

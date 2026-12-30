@@ -58,7 +58,8 @@ jobs:
           printf 'Kernel make jobs=4, linker threads=4, ThinLTO jobs=4\n'
 
       - name: Restore pinned compiler
-        uses: actions/cache@v4
+        id: compiler-cache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.ISHTAR_CLANG }}
           key: ishtar-clang-r450784e-62b500847d874b16
@@ -72,8 +73,16 @@ jobs:
           bash -n ci/ishtar/build.sh
           bash -n ci/ishtar/emulate.sh
 
+      - name: Cache verified compiler independently of the kernel build
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.ISHTAR_CLANG }}
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
       - name: Restore compilation and ThinLTO caches
-        uses: actions/cache@v4
+        id: kernel-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ${{ env.CCACHE_DIR }}
@@ -145,6 +154,16 @@ jobs:
             --title "Ishtar kernel CI $GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)" \
             --notes 'Kernel build outputs and compatibility reports. Check result.json and verification reports before ROM packaging. This archive is not a flashable ZIP.' \
             ishtar-kernel.tar.gz ishtar-kernel.tar.gz.sha256
+
+      - name: Retain compiled objects for the next kernel revision
+        if: always() && steps.kernel-cache.outcome == 'success' && steps.kernel-cache.outputs.cache-hit != 'true' && hashFiles('.ccache-ishtar/**/stats') != ''
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ${{ env.CCACHE_DIR }}
+            ${{ env.ISHTAR_THIN_CACHE }}
+          key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
 
       - name: Require successful build and emulation
         if: always()
