@@ -1,0 +1,42 @@
+{
+  "adapted_release": "5.15.194-android13-8-ishtar",
+  "base.config_sha256": "eb03e6badcccd7841043517a26838ad41473d041c09a72020690648deaf5064b",
+  "base_kernel_sha256": "89762cce5bae8c653fabd878ad1f8991b8a63379abbfb3496fd5a7cfd069605e",
+  "baseline_abi_sha256": "2908d92fa79801be5a5a280c447d8f01ed83a3159f58539cfca118661cae0e55",
+  "busybox_image": "busybox@sha256:f9007078e71733edbd64ace99a0e8bd605222ac8a106685e81f1afc0240359a6",
+  "clang_commit": "9f759dee5cdc5f85d076c642a192f6a9232f7058",
+  "clang_content_sha256": "62b500847d874b165ca21184a193a616848b96573e43c4d630e20917742ba5eb",
+  "clang_directory": "clang-r450784e",
+  "clang_git_tree": "0fa3cd27f61cc798aa9553b856ec89b36316efb6",
+  "commit": "f4321180a3973d19b626b3eef51871199e4e1fac",
+  "compiler_version": "14.0.7",
+  "external_abi_symbols": [
+    "zs_compact",
+    "zs_create_pool",
+    "zs_destroy_pool",
+    "zs_free",
+    "zs_get_total_pages",
+    "zs_huge_class_size",
+    "zs_malloc",
+    "zs_map_object",
+    "zs_pool_stats",
+    "zs_unmap_object"
+  ],
+  "original-signing.der_sha256": "42ce4d700a17eca216ca641052d07023b458f6646de5658b73912e16872d3aa9",
+  "original_branch": "android13-5.15-8gen2",
+  "original_branch_revision": "b4f8da27b54d106d40561a94a671817e1ecd30d3",
+  "patched_source_files": {
+    "include/net/ishtar_tether.h": "12df2b913cb5f27f56ae3c076efac857edd012d1e47adbde9d0d4a3cc967bdf2",
+    "net/Makefile": "057ae3ab92b8e21385396e07f8666cd07dcccc03ed2ca463b08f00529a921c20",
+    "net/core/filter.c": "bba898e1910c2efabe803268587315fff25a3aeedee1b173905d0d13dfb3442a",
+    "net/ipv4/ip_forward.c": "425d38d16c08bdc302aeec99808a1041fb9a0c321142febd4af4c7321f9facd4",
+    "net/ipv6/ip6_output.c": "ceae4ee34cd59072e7c23aff2390e96ea551b87b34babe8e8552bcdadf74d83a",
+    "net/ishtar_tether.c": "4b139f396161366e35c3007b0af5512cb60b708fb3e9f982627981044c79075c"
+  },
+  "preserved_source_blobs": {
+    "kernel/module.c": "bcadcef319dcc07e97fe4ca72286713030c0ecb7",
+    "security/selinux/ss/services.c": "416c45586b1138186cf9660792064099846fc5db"
+  },
+  "release": "5.15.194-android13-8-00019-gf4321180a397-ab15212794",
+  "source_git_tree": "e87d40341e4942561d306794be4009ddcfff93d0"
+}

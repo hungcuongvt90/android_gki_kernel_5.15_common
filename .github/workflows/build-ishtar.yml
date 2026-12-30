@@ -1,0 +1,151 @@
+name: Build ishtar GKI
+run-name: Ishtar 5.15.194 · ${{ github.sha }}
+
+on:
+  push:
+    branches: [ishtar-5.15.194]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ishtar-kernel-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository_owner == 'hungcuongvt90' && github.actor == github.repository_owner
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    env:
+      ISHTAR_CLANG: ${{ runner.temp }}/ishtar-clang
+      ISHTAR_OUT: ${{ runner.temp }}/ishtar-out
+      ISHTAR_ARTIFACTS: ${{ runner.temp }}/ishtar-artifacts
+      ISHTAR_THIN_CACHE: ${{ github.workspace }}/.thinlto-ishtar
+      CCACHE_DIR: ${{ github.workspace }}/.ccache-ishtar
+    steps:
+      - name: Check out this exact kernel commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install build and emulation tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ca-certificates \
+            ccache cpio curl dwarves flex gcc-aarch64-linux-gnu git kmod libelf-dev \
+            libssl-dev libzstd-dev python3 qemu-system-arm xz-utils zlib1g-dev
+          mkdir -p "$ISHTAR_ARTIFACTS" "$ISHTAR_THIN_CACHE"
+          # Only unused SDKs on this disposable hosted runner are removed.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          sudo fallocate -l 12G "$RUNNER_TEMP/ishtar.swap"
+          sudo chmod 600 "$RUNNER_TEMP/ishtar.swap"
+          sudo mkswap "$RUNNER_TEMP/ishtar.swap"
+          sudo swapon "$RUNNER_TEMP/ishtar.swap"
+          free -h
+          nproc
+          printf 'Kernel make jobs=4, linker threads=4, ThinLTO jobs=4\n'
+
+      - name: Restore pinned compiler
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ISHTAR_CLANG }}
+          key: ishtar-clang-r450784e-62b500847d874b16
+
+      - name: Verify compiler contents and CI checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ci/ishtar/toolchain.py "$ISHTAR_CLANG"
+          python3 -m unittest discover -s ci/ishtar/tests -p 'test_*.py' -v
+          bash -n ci/ishtar/build.sh ci/ishtar/emulate.sh
+
+      - name: Restore compilation and ThinLTO caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.CCACHE_DIR }}
+            ${{ env.ISHTAR_THIN_CACHE }}
+          key: ishtar-thin-r450784e-${{ hashFiles('ci/ishtar/base.config') }}-${{ github.sha }}
+          restore-keys: |
+            ishtar-thin-r450784e-${{ hashFiles('ci/ishtar/base.config') }}-
+
+      - name: Build with four CPUs and verify the ROM ABI
+        id: build
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ci/ishtar/build.sh 2>&1 | tee "$ISHTAR_ARTIFACTS/build.log"
+
+      - name: Boot and test the built kernel under QEMU
+        id: emulate
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ci/ishtar/emulate.sh 2>&1 | tee "$ISHTAR_ARTIFACTS/emulation-setup.log"
+
+      - name: Record final result and checksums
+        if: always()
+        shell: bash
+        env:
+          BUILD_RESULT: ${{ steps.build.outcome }}
+          EMULATION_RESULT: ${{ steps.emulate.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$ISHTAR_ARTIFACTS"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          result = {name: os.environ.get(name, '') for name in
+              ('GITHUB_REPOSITORY', 'GITHUB_SHA', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT',
+               'BUILD_RESULT', 'EMULATION_RESULT')}
+          Path(os.environ['ISHTAR_ARTIFACTS'], 'result.json').write_text(
+              json.dumps(result, indent=2, sort_keys=True) + '\n')
+          PY
+          cd "$ISHTAR_ARTIFACTS"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+
+      - name: Upload kernel, compatibility reports and readable logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ishtar-kernel-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.ISHTAR_ARTIFACTS }}/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Publish downloadable build result
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tar -C "$ISHTAR_ARTIFACTS" -czf "$RUNNER_TEMP/ishtar-kernel.tar.gz" .
+          cd "$RUNNER_TEMP"
+          sha256sum ishtar-kernel.tar.gz > ishtar-kernel.tar.gz.sha256
+          gh release create "ishtar-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Ishtar kernel CI $GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)" \
+            --notes 'Kernel build outputs and compatibility reports. Check result.json and verification reports before ROM packaging. This archive is not a flashable ZIP.' \
+            ishtar-kernel.tar.gz ishtar-kernel.tar.gz.sha256
+
+      - name: Require successful build and emulation
+        if: always()
+        shell: bash
+        env:
+          BUILD_RESULT: ${{ steps.build.outcome }}
+          EMULATION_RESULT: ${{ steps.emulate.outcome }}
+        run: |
+          test "$BUILD_RESULT" = success
+          test "$EMULATION_RESULT" = success
