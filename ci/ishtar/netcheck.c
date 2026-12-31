@@ -23,7 +23,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-static const char *parameter = "/proc/sys/net/ipv4/conf/all/ishtar_tether_ttl";
+static const char *parameter = "/proc/sys/net/ipv4/conf/lo/ishtar_tether_ttl";
 static int native_kernel, serial, tc_active;
 static void check(int value, const char *text) { if (!value) { fprintf(stderr, "FAIL %s: %s\n", text, strerror(errno)); exit(1); } }
 static void command(const char *text) { check(system(text) == 0, text); }
